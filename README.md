@@ -113,6 +113,7 @@ Switch models at runtime with `/model <alias>` in Telegram.
 - Auto-reconnect on Claude process death
 - Message interrupt (new message cancels stuck task)
 - Notification endpoint: `POST http://localhost:<NOTIFY_PORT>/notify` with `{"message": "..."}`
+- Media endpoint: `POST http://localhost:<NOTIFY_PORT>/media` with `{"path": "/abs/file", "caption": "...", "document": false}` — sends a real photo/video/audio/document to the user (auto-detected by extension). The bridge is otherwise text-only, so this is how an agent **shows** the user something it rendered or generated (a screenshot, a chart, a generated image) instead of describing it. `document: true` forces sendDocument (no recompression).
 
 ## Hooks
 

@@ -24,6 +24,11 @@ python run.py agents/<name>
 curl -X POST http://localhost:9998/notify \
   -H 'Content-Type: application/json' \
   -d '{"message": "test"}'
+
+# Send a file to the user (photo/video/audio/document, auto-detected)
+curl -X POST http://localhost:9998/media \
+  -H 'Content-Type: application/json' \
+  -d '{"path": "/abs/path/image.png", "caption": "look at this"}'
 ```
 
 Agents run via `nohup` with stdout captured to `agents/<name>/bridge.log`. PIDs are tracked in `agents/<name>/bridge.pid`.
@@ -36,7 +41,7 @@ Three async components wired together in `run.py:TelegramBridge`:
 
 **`TelegramPoller`** (`bridge/telegram_poller.py`) — Long-polls Telegram. Commands (`/stop`, `/model`, `/status`) are handled immediately and never blocked by an in-progress Claude turn. Regular messages are dispatched as background `asyncio.Task`s so the poll loop stays responsive. A new message while Claude is processing sends a SIGINT to the Claude subprocess then waits up to 30s for the lock to clear. Group chat support: only responds to @mentions or replies to the bot.
 
-**`NotificationServer`** (`bridge/notify.py`) — `aiohttp` HTTP server. External processes POST `{"message": "..."}` to `/notify`; it calls `TelegramPoller.send_notification()` which queues an async send to the allowed user.
+**`NotificationServer`** (`bridge/notify.py`) — `aiohttp` HTTP server. External processes POST `{"message": "..."}` to `/notify`; it calls `TelegramPoller.send_notification()` which queues an async send to the allowed user. POST `{"path": "...", "caption": "...", "document": false}` to `/media` to send a real file (photo/video/audio/document, auto-detected by extension) via `TelegramPoller.send_media_notification()` — the way an agent shows the user a rendered/generated artifact instead of describing it. `/inject` feeds a message into the agent's own input stream (used by the commitment hook).
 
 ### Adding an agent
 

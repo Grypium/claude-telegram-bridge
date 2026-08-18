@@ -132,6 +132,7 @@ class TelegramBridge:
                 port=self.notify_port,
                 telegram_callback=self._handle_notification,
                 inject_callback=self._handle_inject,
+                media_callback=self._handle_media,
             )
 
             # Start all
@@ -226,6 +227,12 @@ class TelegramBridge:
         if self.telegram_poller:
             self.telegram_poller.send_notification(message)
             logger.info(f"Forwarded notification: {len(message)} chars")
+
+    def _handle_media(self, path: str, caption: str = "", force_document: bool = False):
+        """Push an actual file to the human. Lets agents SHOW instead of describe."""
+        if self.telegram_poller:
+            self.telegram_poller.send_media_notification(path, caption, force_document)
+            logger.info(f"Forwarded media: {path}")
 
     def _handle_inject(self, message: str):
         """Feed a message into the agent's session as if the user had sent it.

@@ -665,6 +665,84 @@ class TelegramPoller:
         except Exception as e:
             logger.error(f"Error queuing notification: {e}")
 
+    # ---- Outbound media --------------------------------------------------
+    # The bridge streams TEXT ONLY, so anything an agent renders or generates
+    # (screenshots, generated images, keyframe strips, charts) is invisible to
+    # the human unless it goes out as real media. These push actual files.
+
+    _MEDIA_BY_EXT = {
+        ".jpg": ("sendPhoto", "photo"), ".jpeg": ("sendPhoto", "photo"),
+        ".png": ("sendPhoto", "photo"), ".webp": ("sendPhoto", "photo"),
+        ".gif": ("sendAnimation", "animation"),
+        ".mp4": ("sendVideo", "video"), ".mov": ("sendVideo", "video"),
+        ".webm": ("sendVideo", "video"),
+        ".mp3": ("sendAudio", "audio"), ".m4a": ("sendAudio", "audio"),
+        ".ogg": ("sendAudio", "audio"), ".wav": ("sendAudio", "audio"),
+    }
+
+    async def send_media(self, chat_id: int, path: str, caption: str = "",
+                         force_document: bool = False) -> dict:
+        """Send a local file as photo/video/audio/animation/document.
+
+        force_document preserves exact bytes (Telegram recompresses photos).
+        Returns a result dict rather than raising so callers can report failure.
+        """
+        from pathlib import Path
+
+        p = Path(path).expanduser()
+        if not p.is_file():
+            logger.warning(f"send_media: no such file: {p}")
+            return {"ok": False, "error": f"no such file: {p}"}
+
+        size = p.stat().st_size
+        if force_document:
+            method, field = "sendDocument", "document"
+        else:
+            method, field = self._MEDIA_BY_EXT.get(
+                p.suffix.lower(), ("sendDocument", "document"))
+        # Telegram ceilings: 10 MB inline photo, 50 MB for any upload.
+        if method == "sendPhoto" and size > 10 * 1024 * 1024:
+            method, field = "sendDocument", "document"
+        if size > 50 * 1024 * 1024:
+            msg = f"file too large for Telegram ({size / 1048576:.1f} MB > 50 MB)"
+            logger.warning(f"send_media: {msg}")
+            return {"ok": False, "error": msg}
+
+        try:
+            data = {"chat_id": str(chat_id)}
+            if caption:
+                data["caption"] = caption[:1024]  # Telegram caption limit
+            with p.open("rb") as fh:
+                resp = await self.client.post(
+                    f"{self.base_url}/{method}",
+                    data=data,
+                    files={field: (p.name, fh)},
+                )
+            if resp.status_code == 200:
+                logger.info(f"Sent media {p.name} via {method} ({size} bytes)")
+                return {"ok": True, "method": method, "file": p.name}
+            desc = resp.text[:200]
+            logger.error(f"Media send failed ({resp.status_code}): {desc}")
+            return {"ok": False, "error": f"{resp.status_code}: {desc}"}
+        except Exception as e:
+            logger.error(f"Error sending media: {e}")
+            return {"ok": False, "error": str(e)}
+
+    def send_media_notification(self, path: str, caption: str = "",
+                                force_document: bool = False):
+        """Fire-and-forget media send to the human. Called by the /media endpoint."""
+        try:
+            if not self.client or not self.is_running:
+                logger.warning("Cannot send media — poller not ready")
+                return
+            # _last_chat_id survives turn boundaries, so out-of-band sends land.
+            chat_id = self._last_chat_id or self.allowed_user_id
+            asyncio.create_task(
+                self.send_media(chat_id, path, caption, force_document))
+            logger.info(f"Queued media: {path}")
+        except Exception as e:
+            logger.error(f"Error queuing media: {e}")
+
     def get_status(self) -> dict:
         """Get poller status."""
         return {

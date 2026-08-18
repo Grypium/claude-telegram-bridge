@@ -17,7 +17,8 @@ class NotificationServer:
     """HTTP server for receiving event notifications."""
 
     def __init__(self, port: int, telegram_callback: Callable[[str], None],
-                 inject_callback: Optional[Callable[[str], None]] = None):
+                 inject_callback: Optional[Callable[[str], None]] = None,
+                 media_callback: Optional[Callable[..., None]] = None):
         self.port = port
         self.telegram_callback = telegram_callback
         # /notify reaches the HUMAN. /inject reaches the AGENT.
@@ -27,6 +28,10 @@ class NotificationServer:
         # /notify, and the agent never saw it -- only the human did. A self-correcting check
         # has to land in the agent's input stream, not in a chat window it cannot read.
         self.inject_callback = inject_callback
+        # /media reaches the HUMAN with an actual FILE. The bridge is otherwise
+        # text-only, so a screenshot / generated image / chart the agent can see
+        # is invisible to the user unless it is pushed out as real media.
+        self.media_callback = media_callback
         self.app = web.Application()
         self.runner: Optional[web.AppRunner] = None
         self.site: Optional[web.TCPSite] = None
@@ -35,9 +40,42 @@ class NotificationServer:
         self.app.router.add_post('/notify', self.handle_notification)
         self.app.router.add_post('/', self.handle_notification)  # Alternative endpoint
         self.app.router.add_post('/inject', self.handle_inject)
+        self.app.router.add_post('/media', self.handle_media)
         self.app.router.add_get('/health', self.handle_health)
 
         logger.info(f"NotificationServer initialized on port {port}")
+
+    async def handle_media(self, request: web.Request) -> web.Response:
+        """Send a local FILE to the human on Telegram.
+
+        POST {"path": "/abs/file.png", "caption": "...", "document": false}
+        'document' forces sendDocument so Telegram won't recompress the file.
+        The bridge is otherwise text-only, so this is how an agent SHOWS the
+        human something it rendered/generated instead of describing it.
+        """
+        try:
+            data = await request.json()
+            path = data.get('path') or data.get('file')
+            if not path:
+                logger.warning(f"Missing 'path' in media request from {request.remote}")
+                return web.json_response({'error': "Missing 'path' field"}, status=400)
+
+            caption = data.get('caption', '') or ''
+            force_document = bool(data.get('document') or data.get('force_document'))
+
+            logger.info(f"Media request from {request.remote}: {path}")
+
+            if not self.media_callback:
+                return web.json_response({'error': 'Media sending not available'}, status=503)
+
+            self.media_callback(path, caption, force_document)
+            return web.json_response({'status': 'success', 'path': path})
+
+        except json.JSONDecodeError:
+            return web.json_response({'error': 'Invalid JSON'}, status=400)
+        except Exception as e:
+            logger.error(f"Error handling media request: {e}")
+            return web.json_response({'error': str(e)}, status=500)
 
     async def handle_notification(self, request: web.Request) -> web.Response:
         """Handle incoming notification POST requests."""
@@ -156,7 +194,7 @@ class NotificationServer:
         return {
             'running': self.site is not None,
             'port': self.port,
-            'endpoints': ['/notify', '/inject', '/', '/health']
+            'endpoints': ['/notify', '/inject', '/media', '/', '/health']
         }
 
 
