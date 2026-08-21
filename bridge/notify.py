@@ -17,7 +17,7 @@ class NotificationServer:
     """HTTP server for receiving event notifications."""
 
     def __init__(self, port: int, telegram_callback: Callable[[str], None],
-                 inject_callback: Optional[Callable[[str], None]] = None,
+                 inject_callback: Optional[Callable[[str, str], None]] = None,
                  media_callback: Optional[Callable[..., None]] = None):
         self.port = port
         self.telegram_callback = telegram_callback
@@ -50,8 +50,6 @@ class NotificationServer:
 
         POST {"path": "/abs/file.png", "caption": "...", "document": false}
         'document' forces sendDocument so Telegram won't recompress the file.
-        The bridge is otherwise text-only, so this is how an agent SHOWS the
-        human something it rendered/generated instead of describing it.
         """
         try:
             data = await request.json()
@@ -131,9 +129,13 @@ class NotificationServer:
             if not message:
                 return web.json_response({'error': 'Missing message field'}, status=400)
 
+            # Optional origin label, surfaced in the turn's time header
+            # (e.g. "wake-trigger", "commitment-audit"). Defaults to "inject".
+            source = (data.get('source') or 'inject').strip() or 'inject'
+
             if self.inject_callback:
-                logger.info(f"Inject from {request.remote}: {len(message)} chars")
-                result = self.inject_callback(message)
+                logger.info(f"Inject from {request.remote}: {len(message)} chars (source={source})")
+                result = self.inject_callback(message, source)
                 if asyncio.iscoroutine(result):
                     asyncio.create_task(result)
                 return web.json_response({'status': 'success', 'delivered': 'session'})

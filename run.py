@@ -201,7 +201,7 @@ class TelegramBridge:
 
     async def _handle_claude_message(self, message: str) -> str:
         if self.session_manager:
-            return await self.session_manager.send_message(message)
+            return await self.session_manager.send_message(message, source="human")
         return "❌ Claude session not available"
 
     async def _handle_stop(self) -> str:
@@ -234,18 +234,22 @@ class TelegramBridge:
             self.telegram_poller.send_media_notification(path, caption, force_document)
             logger.info(f"Forwarded media: {path}")
 
-    def _handle_inject(self, message: str):
+    def _handle_inject(self, message: str, source: str = "inject"):
         """Feed a message into the agent's session as if the user had sent it.
 
         This exists because /notify only reaches the human. The commitment hook's async audit
         needs to reach the AGENT so it can act on the finding in a new turn -- otherwise a
         detected-but-undelivered miss is indistinguishable from no miss at all.
+
+        `source` labels the origin in the turn's time header (e.g. "inject",
+        "wake-trigger", "commitment-audit") so the agent knows no human is
+        necessarily reading the reply live. It never counts as a human message.
         """
         if not self.session_manager:
             logger.warning("inject requested but no session manager")
             return
-        logger.info(f"Injecting {len(message)} chars into session")
-        return self.session_manager.send_message(message)
+        logger.info(f"Injecting {len(message)} chars into session (source={source})")
+        return self.session_manager.send_message(message, source=source)
 
 
 async def main():
