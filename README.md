@@ -95,11 +95,14 @@ MODEL=claude-sonnet-4-6
 
 | Alias | Model ID |
 |-------|----------|
+| `fable` | `claude-fable-5-1` |
+| `fable-5` | `claude-fable-5` |
+| `opus` | `claude-opus-5` |
 | `sonnet` | `claude-sonnet-4-6` |
-| `opus` | `claude-opus-4-6` |
 | `haiku` | `claude-haiku-4-5` |
 
-Switch models at runtime with `/model <alias>` in Telegram.
+Switch models at runtime with `/model <alias>` in Telegram; run `/model` with
+no argument to print the full alias table.
 
 ## Features
 

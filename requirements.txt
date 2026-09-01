@@ -1,7 +1,11 @@
 # Ares Telegram Bridge Dependencies
 
 # Core Agent SDK for Claude interactions
-claude-agent-sdk==0.1.59
+# Pinned to 0.2.150 (Sept 2026): bundles Claude Code CLI 2.1.257, the first
+# bundle that knows claude-fable-5-1 — older bundles reject `/model fable`.
+# This is also the first pin that actually matches the code: session_manager
+# passes ClaudeAgentOptions.effort, which does not exist on the 0.1.x line.
+claude-agent-sdk==0.2.150
 
 # HTTP client for Telegram API calls
 httpx>=0.24.0

@@ -23,9 +23,14 @@ class TelegramPoller:
     """Telegram bot poller with message handling."""
 
     # Model aliases for easy switching
-    # Updated April 2026 — Opus 4.7 is latest
+    # Updated Sept 2026 — Fable 5.1 is latest/strongest; bare "fable" tracks it.
+    # NOTE: alias targets are resolved by the bundled Claude Code CLI that ships
+    # with claude-agent-sdk. claude-fable-5-1 needs CLI >= 2.1.257, i.e.
+    # claude-agent-sdk >= 0.2.150 (see requirements.txt) — older bundles reject it.
     MODEL_ALIASES = {
-        "fable": "claude-fable-5",
+        "fable": "claude-fable-5-1",
+        "fable-5.1": "claude-fable-5-1",
+        "fable-5-1": "claude-fable-5-1",
         "fable-5": "claude-fable-5",
         "opus": "claude-opus-5",
         "opus-5": "claude-opus-5",
