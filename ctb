@@ -90,6 +90,75 @@ start_agent() {
     echo "✅ $agent started (PID $!)"
 }
 
+match_pids() {
+    # DO NOT use `pgrep -f` here. Measured 2026-07-30: an orphaned SDK child (ppid 1) with a
+    # 371-char command line containing the session id was INVISIBLE to `pgrep -f 614d0285`,
+    # while `ps -axo command=` printed that same command line in full. pgrep returned only the
+    # live child and silently omitted the orphan -- so a sweep built on pgrep is blind to
+    # exactly the process it exists to reap, and reports success while doing nothing.
+    ps -axo pid=,command= \
+        | grep -E -- "$1" \
+        | grep -v -e grep -e "ctb" \
+        | awk -v self="$$" '$1 != self {print $1}'
+}
+
+sweep_orphans() {
+    local agent="$1"
+    # Patterns that should NOT survive a stop: the SDK wrapper child and any
+    # dreaming worker tied to this agent. Wrapper PID dies on `kill <pid>` but
+    # its Python subprocess (and dreaming worker) often outlive it.
+    #
+    # The comment above claimed to sweep "the SDK wrapper child" but the patterns did NOT match
+    # it. The actual claude process is
+    #     .../claude_agent_sdk/_bundled/claude ... --resume <session_id> ...
+    # which contains neither "run.py agents/<agent>" nor "bridge.dreaming agents/<agent>".
+    #
+    # Observed 2026-07-30: a restart killed run.py and the dreaming worker but left the claude
+    # child alive with ppid 1, still executing a turn. It kept running tools and writing to the
+    # session transcript while streaming its replies into a pipe whose reader was dead -- so the
+    # work happened and the user received NOTHING, with no error on either side. Meanwhile the
+    # new bridge resumed the SAME session id, so a second claude on the same transcript was one
+    # inbound message away.
+    #
+    # Match on the session id, which is what actually ties a claude process to this agent.
+    local sid=""
+    [ -f "$BRIDGE_DIR/agents/$agent/session_state.json" ] && sid=$(sed -n 's/.*"session_id"[^"]*"\([^"]*\)".*/\1/p' "$BRIDGE_DIR/agents/$agent/session_state.json")
+    local patterns=("run.py agents/$agent" "bridge.dreaming agents/$agent")
+    [ -n "$sid" ] && patterns+=("_bundled/claude.*--resume $sid")
+    local found_any=0
+
+    # First pass: polite TERM
+    for pat in "${patterns[@]}"; do
+        local pids=$(match_pids "$pat")
+        if [ -n "$pids" ]; then
+            found_any=1
+            for pid in $pids; do
+                kill "$pid" 2>/dev/null
+            done
+        fi
+    done
+
+    if [ "$found_any" = "1" ]; then
+        sleep 1
+        # Second pass: KILL anything that ignored TERM
+        local survivors=0
+        for pat in "${patterns[@]}"; do
+            local pids=$(match_pids "$pat")
+            if [ -n "$pids" ]; then
+                for pid in $pids; do
+                    kill -9 "$pid" 2>/dev/null
+                    survivors=1
+                done
+            fi
+        done
+        if [ "$survivors" = "1" ]; then
+            echo "  🧹 swept orphans for $agent (kill -9)"
+        else
+            echo "  🧹 swept orphans for $agent"
+        fi
+    fi
+}
+
 stop_agent() {
     local agent="$1"
     local pid_file="$BRIDGE_DIR/agents/$agent/bridge.pid"
@@ -108,6 +177,9 @@ stop_agent() {
         pkill -f "run.py agents/$agent" 2>/dev/null
         echo "🛑 $agent stopped (pkill)"
     fi
+
+    # Always sweep orphans — wrapper PID dying doesn't kill the SDK child
+    sweep_orphans "$agent"
 }
 
 status_agent() {

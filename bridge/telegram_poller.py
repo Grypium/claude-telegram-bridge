@@ -46,6 +46,10 @@ class TelegramPoller:
         "opus-4": "claude-opus-4-20250514",
     }
 
+    # Valid thinking-effort levels (maps to ClaudeAgentOptions.effort).
+    # Mirrors claude_agent_sdk EffortLevel (SDK >= 0.2.x adds "xhigh").
+    EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
+
     def __init__(self, bot_token: str, allowed_user_id: int, claude_callback: Callable[[str], str],
                  command_callback: Callable = None, stop_callback: Callable = None,
                  allowed_user_ids: set = None):
@@ -69,15 +73,18 @@ class TelegramPoller:
         self.last_message_time = 0
         self.min_message_interval = 1.0
 
-        # Streaming destination. _streaming_chat_id is the chat of the currently
-        # processing user turn; it is cleared when that turn ends. _last_chat_id
-        # survives turn boundaries so OUT-OF-BAND assistant turns (produced when the
-        # harness re-invokes the model after background work finishes — e.g. a
-        # backgrounded Bash command, an Agent, or a Monitor) still reach Telegram.
-        # Without this, those turns have _streaming_chat_id == None and every text
-        # block is silently dropped.
+        # Streaming destination.
+        # _streaming_chat_id is the chat of the CURRENTLY-PROCESSING user turn; it is
+        # cleared when that turn ends. _last_chat_id survives turn boundaries so that
+        # OUT-OF-BAND assistant turns still reach Telegram.
+        # Why this matters (2026-07-26 bugfix): when Claude launches background work
+        # (Bash run_in_background / Agent / Monitor), the harness re-invokes the model
+        # when that work finishes. That produces a real assistant turn with NO
+        # originating Telegram message, so _streaming_chat_id is None and every text
+        # block was silently dropped (921 such turns found in ares/bridge.log).
+        # Newer models lean on background tasks much more, which is why this got worse.
         self._streaming_chat_id = None
-        self._last_chat_id = allowed_user_id  # DM: chat_id == user_id
+        self._last_chat_id = allowed_user_id  # DM: chat_id == user_id (same as send_notification)
 
         logger.info(f"TelegramPoller initialized for user {allowed_user_id}")
 
@@ -337,6 +344,24 @@ class TelegramPoller:
                 else:
                     await self.send_message(chat_id, "❌ Command handler not available")
 
+        elif cmd == "/effort":
+            if not arg:
+                # Show current effort and the available levels
+                status = self.command_callback("get_status") if self.command_callback else {}
+                current = status.get("effort", "unknown")
+                levels = ", ".join(self.EFFORT_LEVELS)
+                await self.send_message(chat_id,
+                    f"Current effort: {current}\n\nLevels: {levels}\n\nUsage: /effort <level>")
+            elif arg.lower() not in self.EFFORT_LEVELS:
+                levels = ", ".join(self.EFFORT_LEVELS)
+                await self.send_message(chat_id,
+                    f"❌ Invalid effort: {arg}\nChoose one of: {levels}")
+            elif self.command_callback:
+                result = self.command_callback("set_effort", arg.lower())
+                await self.send_message(chat_id, f"✅ {result}")
+            else:
+                await self.send_message(chat_id, "❌ Command handler not available")
+
         elif cmd == "/stop":
             if self._processing and self.stop_callback:
                 result = await self.stop_callback()
@@ -358,6 +383,7 @@ class TelegramPoller:
                 "Commands:\n"
                 "/stop — Stop current task (abort tool calls)\n"
                 "/model [name] — Show or change the AI model\n"
+                "/effort [low|medium|high|xhigh|max] — Show or set thinking effort\n"
                 "/status — Bridge status\n"
                 "/help — This message\n"
                 "\nAnything else is sent to Ares.")
@@ -427,10 +453,10 @@ class TelegramPoller:
         """Called by SessionManager when a text block arrives from Claude.
         Sends it to Telegram immediately.
 
-        Delivers both in-turn replies and out-of-band turns (triggered by a
-        background-task completion rather than a user message). The latter have no
-        _streaming_chat_id, so they fall back to _last_chat_id instead of being
-        dropped.
+        Delivers BOTH in-turn blocks (normal replies) and out-of-band blocks —
+        assistant turns triggered by background-task completions rather than by a
+        user message. The latter have no _streaming_chat_id, so they fall back to
+        _last_chat_id; previously they were dropped on the floor.
         """
         if not text.strip():
             return
@@ -482,11 +508,12 @@ class TelegramPoller:
 
             taskA keeps POSTing sendChatAction every 5s forever. Nothing can cancel it, because
             cancellation only ever reached whatever was in the slot. The existing "cancel any
-            leaked typing task from a previous message" guard could not help, for the same reason
-            it was needed: the orphan is not in the slot.
+            leaked typing task from a previous message" guard could not help for the same reason:
+            the orphan is not in the slot.
 
             A boolean cannot be orphaned. Turning typing into state that one supervisor reads
-            makes the leak unrepresentable rather than merely unlikely.
+            makes the leak unrepresentable rather than merely unlikely -- concurrent writers now
+            race to set the same variable, which is harmless.
 
         4s, not 5: Telegram expires the indicator after ~5s, so a 5s period raced its own
         expiry and made typing flicker during long tool runs.

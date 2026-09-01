@@ -4,6 +4,10 @@ __pycache__/
 agents/*/bridge.log
 agents/*/bridge.pid
 agents/*/session_state.json
+
+# Runtime logs -- never version these. bridge.log was already ignored but dream.log was not,
+# so a `git add -A` swept memory-consolidation output into an unrelated fix commit.
+agents/*/dream.log
 agents/*/config.env
 bridge/media/*
 !bridge/media/.gitkeep

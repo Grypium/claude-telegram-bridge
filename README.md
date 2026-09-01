@@ -111,6 +111,7 @@ no argument to print the full alias table.
 - Reply context (sees what you're replying to)
 - `/stop` — abort current task
 - `/model <name>` — switch model
+- `/effort <low|medium|high|xhigh|max>` — show or set thinking effort
 - `/status` — bridge status
 - Group chat filtering (only responds to @mentions and replies)
 - Auto-reconnect on Claude process death
